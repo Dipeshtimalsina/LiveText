@@ -5,7 +5,7 @@ import dotenv from "dotenv";
 import helmet from "helmet";
 import { createServer } from "http";
 import { Server } from "socket.io";
-import { randomBytes } from "crypto";
+import { randomInt } from "crypto";
 import pool from "./db.js";
 
 dotenv.config();
@@ -41,6 +41,14 @@ const io = new Server(httpServer, {
     }
 });
 
+// ACCEPT NEW 4-DIGIT KEYS AND OLD 32-CHARACTER KEYS
+const isValidRoomKey = (key) => {
+    return (
+        typeof key === "string" &&
+        (/^\d{4}$/.test(key) || /^[a-f0-9]{32}$/.test(key))
+    );
+};
+
 // ROOT ROUTE
 app.get("/", (req, res) => {
     res.json({
@@ -69,20 +77,43 @@ app.get("/api/db-test", async (req, res) => {
     }
 });
 
-// CREATE ROOM
+// CREATE ROOM WITH UNIQUE 4-DIGIT KEY
 app.post("/api/rooms", async (req, res) => {
     try {
-        const roomKey = randomBytes(16).toString("hex");
+        let roomKey = null;
 
-        await pool.query(
-            "INSERT INTO rooms (room_key) VALUES ($1)",
-            [roomKey]
-        );
+        // Try multiple times in case a key already exists.
+        for (let attempt = 0; attempt < 30; attempt++) {
+            const candidate = randomInt(0, 10000)
+                .toString()
+                .padStart(4, "0");
+
+            const result = await pool.query(
+                `INSERT INTO rooms (room_key)
+                 VALUES ($1)
+                 ON CONFLICT (room_key) DO NOTHING
+                 RETURNING room_key`,
+                [candidate]
+            );
+
+            if (result.rows.length > 0) {
+                roomKey = result.rows[0].room_key;
+                break;
+            }
+        }
+
+        if (!roomKey) {
+            return res.status(503).json({
+                success: false,
+                message: "Could not generate an available room key. Please try again."
+            });
+        }
 
         res.status(201).json({
             success: true,
             roomKey
         });
+
     } catch (error) {
         console.error("Room creation failed:", error);
 
@@ -116,6 +147,7 @@ app.get("/api/rooms/:roomKey", async (req, res) => {
             success: true,
             room: result.rows[0]
         });
+
     } catch (error) {
         console.error("Room retrieval failed:", error);
 
@@ -165,6 +197,7 @@ app.put("/api/rooms/:roomKey", async (req, res) => {
             success: true,
             room: result.rows[0]
         });
+
     } catch (error) {
         console.error("Room update failed:", error);
 
@@ -198,6 +231,7 @@ app.delete("/api/rooms/:roomKey", async (req, res) => {
             success: true,
             message: "Room deleted successfully"
         });
+
     } catch (error) {
         console.error("Room deletion failed:", error);
 
@@ -208,17 +242,14 @@ app.delete("/api/rooms/:roomKey", async (req, res) => {
     }
 });
 
-// SOCKET.IO REAL-TIME CONNECTION
+// SOCKET.IO CONNECTION
 io.on("connection", (socket) => {
     console.log("User connected:", socket.id);
 
     // JOIN ROOM
     socket.on("join-room", async (roomKey, callback) => {
         try {
-            if (
-                typeof roomKey !== "string" ||
-                !/^[a-f0-9]{32}$/.test(roomKey)
-            ) {
+            if (!isValidRoomKey(roomKey)) {
                 return callback?.({
                     success: false,
                     message: "Invalid room key"
@@ -243,6 +274,7 @@ io.on("connection", (socket) => {
                 success: true,
                 content: result.rows[0].content
             });
+
         } catch (error) {
             console.error("Join room failed:", error);
 
@@ -259,8 +291,7 @@ io.on("connection", (socket) => {
             const { roomKey, content } = payload || {};
 
             if (
-                typeof roomKey !== "string" ||
-                !/^[a-f0-9]{32}$/.test(roomKey) ||
+                !isValidRoomKey(roomKey) ||
                 typeof content !== "string" ||
                 content.length > 100000 ||
                 !socket.rooms.has(roomKey)
@@ -289,6 +320,7 @@ io.on("connection", (socket) => {
             socket.to(roomKey).emit("text-updated", content);
 
             callback?.({ success: true });
+
         } catch (error) {
             console.error("Text synchronization failed:", error);
 
