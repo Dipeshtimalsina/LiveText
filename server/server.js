@@ -15,15 +15,19 @@ const httpServer = createServer(app);
 
 const PORT = process.env.PORT || 5000;
 
+// ALLOWED FRONTEND ORIGINS
+const allowedOrigins = [
+    "http://localhost:5173",
+    "http://localhost:5174",
+    "http://localhost:5175",
+    process.env.CLIENT_URL?.replace(/\/$/, "")
+].filter(Boolean);
+
 // MIDDLEWARE
 app.use(helmet());
 
 app.use(cors({
-    origin: [
-        "http://localhost:5173",
-        "http://localhost:5174",
-        "http://localhost:5175"
-    ],
+    origin: allowedOrigins,
     methods: ["GET", "POST", "PUT", "DELETE"]
 }));
 
@@ -32,11 +36,7 @@ app.use(express.json({ limit: "100kb" }));
 // SOCKET.IO
 const io = new Server(httpServer, {
     cors: {
-        origin: [
-            "http://localhost:5173",
-            "http://localhost:5174",
-            "http://localhost:5175"
-        ],
+        origin: allowedOrigins,
         methods: ["GET", "POST"]
     }
 });
@@ -99,7 +99,9 @@ app.get("/api/rooms/:roomKey", async (req, res) => {
         const { roomKey } = req.params;
 
         const result = await pool.query(
-            "SELECT room_key, content, created_at, updated_at FROM rooms WHERE room_key = $1",
+            `SELECT room_key, content, created_at, updated_at
+             FROM rooms
+             WHERE room_key = $1`,
             [roomKey]
         );
 
@@ -210,6 +212,7 @@ app.delete("/api/rooms/:roomKey", async (req, res) => {
 io.on("connection", (socket) => {
     console.log("User connected:", socket.id);
 
+    // JOIN ROOM
     socket.on("join-room", async (roomKey, callback) => {
         try {
             if (
@@ -250,8 +253,11 @@ io.on("connection", (socket) => {
         }
     });
 
-    socket.on("edit-text", async ({ roomKey, content }, callback) => {
+    // LIVE TEXT EDITING
+    socket.on("edit-text", async (payload, callback) => {
         try {
+            const { roomKey, content } = payload || {};
+
             if (
                 typeof roomKey !== "string" ||
                 !/^[a-f0-9]{32}$/.test(roomKey) ||
@@ -293,6 +299,7 @@ io.on("connection", (socket) => {
         }
     });
 
+    // DISCONNECT
     socket.on("disconnect", () => {
         console.log("User disconnected:", socket.id);
     });
