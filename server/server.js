@@ -5,7 +5,10 @@ import dotenv from "dotenv";
 import helmet from "helmet";
 import { createServer } from "http";
 import { Server } from "socket.io";
-import { randomInt } from "crypto";
+import { randomInt, randomUUID } from "crypto";
+import path from "path";
+import multer from "multer";
+import { createClient } from "@supabase/supabase-js";
 import pool from "./db.js";
 
 dotenv.config();
@@ -14,6 +17,29 @@ const app = express();
 const httpServer = createServer(app);
 
 const PORT = process.env.PORT || 5000;
+const BUCKET = "livetext-files";
+const MAX_FILE_SIZE = 50 * 1024 * 1024;
+
+// SUPABASE CONFIGURATION
+const supabase = createClient(
+    process.env.SUPABASE_URL,
+    process.env.SUPABASE_SECRET_KEY
+);
+
+// ALLOWED FILE TYPES
+const allowedMimeTypes = [
+    "application/pdf",
+    "application/msword",
+    "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    "text/plain",
+    "text/csv",
+    "image/jpeg",
+    "image/png",
+    "image/gif",
+    "image/webp",
+    "application/zip",
+    "application/x-zip-compressed"
+];
 
 // ALLOWED FRONTEND ORIGINS
 const allowedOrigins = [
@@ -22,6 +48,33 @@ const allowedOrigins = [
     "http://localhost:5175",
     process.env.CLIENT_URL?.replace(/\/$/, "")
 ].filter(Boolean);
+
+// MULTER CONFIGURATION
+const storage = multer.memoryStorage();
+
+const upload = multer({
+    storage,
+    limits: {
+        fileSize: MAX_FILE_SIZE
+    },
+    fileFilter: (req, file, callback) => {
+        if (!allowedMimeTypes.includes(file.mimetype)) {
+            return callback(
+                new Error("This file type is not supported.")
+            );
+        }
+
+        callback(null, true);
+    }
+});
+
+// VALID ROOM KEY
+const isValidRoomKey = (key) => {
+    return (
+        typeof key === "string" &&
+        (/^\d{4}$/.test(key) || /^[a-f0-9]{32}$/.test(key))
+    );
+};
 
 // MIDDLEWARE
 app.use(helmet());
@@ -41,13 +94,32 @@ const io = new Server(httpServer, {
     }
 });
 
-// ACCEPT NEW 4-DIGIT KEYS AND OLD 32-CHARACTER KEYS
-const isValidRoomKey = (key) => {
-    return (
-        typeof key === "string" &&
-        (/^\d{4}$/.test(key) || /^[a-f0-9]{32}$/.test(key))
+// CHECK ROOM EXISTS
+async function roomExists(roomKey) {
+    const result = await pool.query(
+        "SELECT room_key FROM rooms WHERE room_key = $1",
+        [roomKey]
     );
-};
+
+    return result.rows.length > 0;
+}
+
+// UPLOAD MIDDLEWARE ERROR HANDLER
+function handleUpload(req, res, next) {
+    upload.single("file")(req, res, (error) => {
+        if (error) {
+            return res.status(400).json({
+                success: false,
+                message:
+                    error.code === "LIMIT_FILE_SIZE"
+                        ? "File size cannot exceed 50 MB."
+                        : error.message
+            });
+        }
+
+        next();
+    });
+}
 
 // ROOT ROUTE
 app.get("/", (req, res) => {
@@ -77,12 +149,11 @@ app.get("/api/db-test", async (req, res) => {
     }
 });
 
-// CREATE ROOM WITH UNIQUE 4-DIGIT KEY
+// CREATE ROOM
 app.post("/api/rooms", async (req, res) => {
     try {
         let roomKey = null;
 
-        // Try multiple times in case a key already exists.
         for (let attempt = 0; attempt < 30; attempt++) {
             const candidate = randomInt(0, 10000)
                 .toString()
@@ -105,7 +176,7 @@ app.post("/api/rooms", async (req, res) => {
         if (!roomKey) {
             return res.status(503).json({
                 success: false,
-                message: "Could not generate an available room key. Please try again."
+                message: "Could not generate an available room key."
             });
         }
 
@@ -113,7 +184,6 @@ app.post("/api/rooms", async (req, res) => {
             success: true,
             roomKey
         });
-
     } catch (error) {
         console.error("Room creation failed:", error);
 
@@ -147,7 +217,6 @@ app.get("/api/rooms/:roomKey", async (req, res) => {
             success: true,
             room: result.rows[0]
         });
-
     } catch (error) {
         console.error("Room retrieval failed:", error);
 
@@ -197,7 +266,6 @@ app.put("/api/rooms/:roomKey", async (req, res) => {
             success: true,
             room: result.rows[0]
         });
-
     } catch (error) {
         console.error("Room update failed:", error);
 
@@ -208,10 +276,295 @@ app.put("/api/rooms/:roomKey", async (req, res) => {
     }
 });
 
-// DELETE ROOM
+// UPLOAD ATTACHMENT
+app.post(
+    "/api/rooms/:roomKey/attachments",
+    handleUpload,
+    async (req, res) => {
+        let storagePath = null;
+
+        try {
+            const { roomKey } = req.params;
+
+            if (!isValidRoomKey(roomKey)) {
+                return res.status(400).json({
+                    success: false,
+                    message: "Invalid room key"
+                });
+            }
+
+            if (!req.file) {
+                return res.status(400).json({
+                    success: false,
+                    message: "Please select a file"
+                });
+            }
+
+            if (!(await roomExists(roomKey))) {
+                return res.status(404).json({
+                    success: false,
+                    message: "Room not found"
+                });
+            }
+
+            const originalName = path
+                .basename(req.file.originalname)
+                .replace(/[\r\n]/g, "")
+                .slice(0, 255);
+
+            const extension = path
+                .extname(originalName)
+                .toLowerCase();
+
+            const safeName = `${randomUUID()}${extension}`;
+
+            storagePath = `${roomKey}/${safeName}`;
+
+            const { error: uploadError } = await supabase
+                .storage
+                .from(BUCKET)
+                .upload(storagePath, req.file.buffer, {
+                    contentType: req.file.mimetype,
+                    upsert: false
+                });
+
+            if (uploadError) {
+                throw uploadError;
+            }
+
+            const result = await pool.query(
+                `INSERT INTO attachments
+                 (room_key, file_name, storage_path, mime_type, file_size)
+                 VALUES ($1, $2, $3, $4, $5)
+                 RETURNING id, room_key, file_name, mime_type,
+                           file_size, created_at`,
+                [
+                    roomKey,
+                    originalName,
+                    storagePath,
+                    req.file.mimetype,
+                    req.file.size
+                ]
+            );
+
+            res.status(201).json({
+                success: true,
+                message: "File uploaded successfully",
+                attachment: result.rows[0]
+            });
+
+        } catch (error) {
+            console.error("File upload failed:", error);
+
+            if (storagePath) {
+                await supabase.storage
+                    .from(BUCKET)
+                    .remove([storagePath])
+                    .catch(() => {});
+            }
+
+            res.status(500).json({
+                success: false,
+                message: "Could not upload file"
+            });
+        }
+    }
+);
+
+// LIST ROOM ATTACHMENTS
+app.get("/api/rooms/:roomKey/attachments", async (req, res) => {
+    try {
+        const { roomKey } = req.params;
+
+        if (!isValidRoomKey(roomKey)) {
+            return res.status(400).json({
+                success: false,
+                message: "Invalid room key"
+            });
+        }
+
+        if (!(await roomExists(roomKey))) {
+            return res.status(404).json({
+                success: false,
+                message: "Room not found"
+            });
+        }
+
+        const result = await pool.query(
+            `SELECT id, room_key, file_name, mime_type,
+                    file_size, created_at
+             FROM attachments
+             WHERE room_key = $1
+             ORDER BY created_at DESC`,
+            [roomKey]
+        );
+
+        res.json({
+            success: true,
+            attachments: result.rows
+        });
+
+    } catch (error) {
+        console.error("Attachment listing failed:", error);
+
+        res.status(500).json({
+            success: false,
+            message: "Could not retrieve attachments"
+        });
+    }
+});
+
+// DOWNLOAD ATTACHMENT
+app.get(
+    "/api/rooms/:roomKey/attachments/:attachmentId/download",
+    async (req, res) => {
+        try {
+            const { roomKey, attachmentId } = req.params;
+
+            if (!isValidRoomKey(roomKey)) {
+                return res.status(400).json({
+                    success: false,
+                    message: "Invalid room key"
+                });
+            }
+
+            if (!/^\d+$/.test(attachmentId)) {
+                return res.status(400).json({
+                    success: false,
+                    message: "Invalid attachment ID"
+                });
+            }
+
+            const result = await pool.query(
+                `SELECT file_name, storage_path
+                 FROM attachments
+                 WHERE id = $1 AND room_key = $2`,
+                [attachmentId, roomKey]
+            );
+
+            if (result.rows.length === 0) {
+                return res.status(404).json({
+                    success: false,
+                    message: "Attachment not found"
+                });
+            }
+
+            const file = result.rows[0];
+
+            const { data, error } = await supabase
+                .storage
+                .from(BUCKET)
+                .createSignedUrl(file.storage_path, 60, {
+                    download: file.file_name
+                });
+
+            if (error) {
+                throw error;
+            }
+
+            res.json({
+                success: true,
+                downloadUrl: data.signedUrl
+            });
+
+        } catch (error) {
+            console.error("File download failed:", error);
+
+            res.status(500).json({
+                success: false,
+                message: "Could not generate download link"
+            });
+        }
+    }
+);
+
+// DELETE INDIVIDUAL ATTACHMENT
+app.delete(
+    "/api/rooms/:roomKey/attachments/:attachmentId",
+    async (req, res) => {
+        try {
+            const { roomKey, attachmentId } = req.params;
+
+            if (
+                !isValidRoomKey(roomKey) ||
+                !/^\d+$/.test(attachmentId)
+            ) {
+                return res.status(400).json({
+                    success: false,
+                    message: "Invalid room or attachment ID"
+                });
+            }
+
+            const result = await pool.query(
+                `SELECT storage_path
+                 FROM attachments
+                 WHERE id = $1 AND room_key = $2`,
+                [attachmentId, roomKey]
+            );
+
+            if (result.rows.length === 0) {
+                return res.status(404).json({
+                    success: false,
+                    message: "Attachment not found"
+                });
+            }
+
+            const storagePath = result.rows[0].storage_path;
+
+            const { error: storageError } = await supabase
+                .storage
+                .from(BUCKET)
+                .remove([storagePath]);
+
+            if (storageError) {
+                throw storageError;
+            }
+
+            await pool.query(
+                "DELETE FROM attachments WHERE id = $1 AND room_key = $2",
+                [attachmentId, roomKey]
+            );
+
+            res.json({
+                success: true,
+                message: "Attachment deleted successfully"
+            });
+
+        } catch (error) {
+            console.error("Attachment deletion failed:", error);
+
+            res.status(500).json({
+                success: false,
+                message: "Could not delete attachment"
+            });
+        }
+    }
+);
+
+// DELETE ROOM AND ITS STORED FILES
 app.delete("/api/rooms/:roomKey", async (req, res) => {
     try {
         const { roomKey } = req.params;
+
+        const attachments = await pool.query(
+            "SELECT storage_path FROM attachments WHERE room_key = $1",
+            [roomKey]
+        );
+
+        const storagePaths = attachments.rows.map(
+            (file) => file.storage_path
+        );
+
+        if (storagePaths.length > 0) {
+            const { error } = await supabase
+                .storage
+                .from(BUCKET)
+                .remove(storagePaths);
+
+            if (error) {
+                throw error;
+            }
+        }
 
         const result = await pool.query(
             "DELETE FROM rooms WHERE room_key = $1 RETURNING room_key",
@@ -229,7 +582,7 @@ app.delete("/api/rooms/:roomKey", async (req, res) => {
 
         res.json({
             success: true,
-            message: "Room deleted successfully"
+            message: "Room and its attachments deleted successfully"
         });
 
     } catch (error) {
@@ -237,7 +590,7 @@ app.delete("/api/rooms/:roomKey", async (req, res) => {
 
         res.status(500).json({
             success: false,
-            message: "Could not delete room"
+            message: "Could not delete room and its attachments"
         });
     }
 });
@@ -246,7 +599,6 @@ app.delete("/api/rooms/:roomKey", async (req, res) => {
 io.on("connection", (socket) => {
     console.log("User connected:", socket.id);
 
-    // JOIN ROOM
     socket.on("join-room", async (roomKey, callback) => {
         try {
             if (!isValidRoomKey(roomKey)) {
@@ -285,7 +637,6 @@ io.on("connection", (socket) => {
         }
     });
 
-    // LIVE TEXT EDITING
     socket.on("edit-text", async (payload, callback) => {
         try {
             const { roomKey, content } = payload || {};
@@ -331,7 +682,6 @@ io.on("connection", (socket) => {
         }
     });
 
-    // DISCONNECT
     socket.on("disconnect", () => {
         console.log("User disconnected:", socket.id);
     });
