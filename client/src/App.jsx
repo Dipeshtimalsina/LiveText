@@ -7,6 +7,8 @@ import {
     deleteRoom
 } from "./services/api";
 
+import API_URL from "./services/api";
+
 import {
     socket,
     connectSocket,
@@ -15,25 +17,75 @@ import {
     sendText
 } from "./services/socket";
 
+const MAX_FILE_SIZE = 50 * 1024 * 1024;
+
+const API_FILE_TYPES =
+    ".pdf,.doc,.docx,.txt,.csv,.jpg,.jpeg,.png,.gif,.webp,.zip";
+
 function App() {
     const [mode, setMode] = useState("create");
     const [roomKeyInput, setRoomKeyInput] = useState("");
     const [roomKey, setRoomKey] = useState("");
     const [content, setContent] = useState("");
+
     const [loading, setLoading] = useState(false);
     const [status, setStatus] = useState("");
     const [saveStatus, setSaveStatus] = useState("Saved");
     const [error, setError] = useState("");
 
+    const [attachments, setAttachments] = useState([]);
+    const [uploading, setUploading] = useState(false);
+    const [loadingFiles, setLoadingFiles] = useState(false);
+
+    const fileInputRef = useRef(null);
+
     const firstSave = useRef(true);
     const pendingLocalSave = useRef(false);
     const localTypingUntil = useRef(0);
+
+    // API REQUEST HELPER
+    const attachmentRequest = async (endpoint, options = {}) => {
+        const response = await fetch(`${API_URL}${endpoint}`, options);
+
+        let data = {};
+
+        try {
+            data = await response.json();
+        } catch {
+            throw new Error("Invalid server response");
+        }
+
+        if (!response.ok) {
+            throw new Error(data.message || "Something went wrong");
+        }
+
+        return data;
+    };
+
+    // LOAD ROOM ATTACHMENTS
+    const loadAttachments = async (key) => {
+        try {
+            setLoadingFiles(true);
+
+            const result = await attachmentRequest(
+                `/api/rooms/${encodeURIComponent(key)}/attachments`
+            );
+
+            setAttachments(result.attachments || []);
+
+        } catch (err) {
+            setError(err.message || "Could not load shared files");
+        } finally {
+            setLoadingFiles(false);
+        }
+    };
 
     // CREATE ROOM
     const handleCreateRoom = async () => {
         try {
             setLoading(true);
             setError("");
+            setStatus("");
 
             const result = await createRoom();
 
@@ -46,11 +98,13 @@ function App() {
             localTypingUntil.current = 0;
 
             setContent(joined.content || "");
+            setAttachments([]);
             setRoomKey(result.roomKey);
             setStatus("Room created successfully");
 
         } catch (err) {
             setError(err.message || "Could not create room");
+            disconnectSocket();
         } finally {
             setLoading(false);
         }
@@ -66,6 +120,7 @@ function App() {
 
             setLoading(true);
             setError("");
+            setStatus("");
 
             connectSocket();
 
@@ -78,7 +133,10 @@ function App() {
 
             setContent(result.content || "");
             setRoomKey(key);
+            setAttachments([]);
             setStatus("Joined room successfully");
+
+            await loadAttachments(key);
 
         } catch (err) {
             setError(err.message || "Could not join room");
@@ -88,12 +146,11 @@ function App() {
         }
     };
 
-    // RECEIVE REAL-TIME UPDATES
+    // RECEIVE REAL-TIME TEXT UPDATES
     useEffect(() => {
         if (!roomKey) return;
 
         const handleTextUpdate = (newContent) => {
-            // Don't interrupt someone who is actively typing.
             if (Date.now() < localTypingUntil.current) {
                 return;
             }
@@ -108,6 +165,7 @@ function App() {
 
             setRoomKey("");
             setContent("");
+            setAttachments([]);
             setStatus("");
             setError("This room has been deleted.");
 
@@ -123,7 +181,7 @@ function App() {
         };
     }, [roomKey]);
 
-    // AUTOMATICALLY SAVE LOCAL EDITS
+    // AUTOMATICALLY SAVE TEXT
     useEffect(() => {
         if (!roomKey) return;
 
@@ -132,7 +190,6 @@ function App() {
             return;
         }
 
-        // Remote updates should not trigger another save.
         if (!pendingLocalSave.current) {
             return;
         }
@@ -163,11 +220,151 @@ function App() {
         setSaveStatus("Editing...");
     };
 
+    // UPLOAD FILE
+    const handleFileUpload = async (e) => {
+        const file = e.target.files?.[0];
+
+        if (!file || !roomKey) return;
+
+        e.target.value = "";
+
+        if (file.size > MAX_FILE_SIZE) {
+            setError("File size cannot exceed 50 MB.");
+            return;
+        }
+
+        try {
+            setUploading(true);
+            setError("");
+            setStatus("Uploading file...");
+
+            const formData = new FormData();
+            formData.append("file", file);
+
+            const result = await attachmentRequest(
+                `/api/rooms/${encodeURIComponent(roomKey)}/attachments`,
+                {
+                    method: "POST",
+                    body: formData
+                }
+            );
+
+            setAttachments((previous) => [
+                result.attachment,
+                ...previous
+            ]);
+
+            setStatus("File uploaded successfully!");
+
+        } catch (err) {
+            setError(err.message || "File upload failed");
+            setStatus("");
+        } finally {
+            setUploading(false);
+        }
+    };
+
+    // DOWNLOAD FILE
+    const handleDownload = async (attachment) => {
+        try {
+            setError("");
+
+            const result = await attachmentRequest(
+                `/api/rooms/${encodeURIComponent(roomKey)}/attachments/${attachment.id}/download`
+            );
+
+            window.open(
+                result.downloadUrl,
+                "_blank",
+                "noopener,noreferrer"
+            );
+
+            setStatus(`Downloading ${attachment.file_name}`);
+
+        } catch (err) {
+            setError(err.message || "Could not download file");
+        }
+    };
+
+    // DELETE INDIVIDUAL FILE
+    const handleDeleteAttachment = async (attachment) => {
+        const confirmed = window.confirm(
+            `Are you sure you want to delete "${attachment.file_name}"?`
+        );
+
+        if (!confirmed) return;
+
+        try {
+            setError("");
+
+            await attachmentRequest(
+                `/api/rooms/${encodeURIComponent(roomKey)}/attachments/${attachment.id}`,
+                {
+                    method: "DELETE"
+                }
+            );
+
+            setAttachments((previous) =>
+                previous.filter((file) => file.id !== attachment.id)
+            );
+
+            setStatus("File deleted successfully");
+
+        } catch (err) {
+            setError(err.message || "Could not delete file");
+        }
+    };
+
+    // FORMAT FILE SIZE
+    const formatFileSize = (bytes) => {
+        if (!bytes || bytes <= 0) return "0 Bytes";
+
+        const units = ["Bytes", "KB", "MB", "GB"];
+        const index = Math.floor(Math.log(bytes) / Math.log(1024));
+
+        return `${(bytes / Math.pow(1024, index)).toFixed(index === 0 ? 0 : 2)} ${units[index]}`;
+    };
+
+    // FORMAT DATE
+    const formatDate = (date) => {
+        return new Date(date).toLocaleString();
+    };
+
+    // FILE ICON
+    const getFileIcon = (file) => {
+        if (file.mime_type?.startsWith("image/")) {
+            return "🖼️";
+        }
+
+        if (file.mime_type === "application/pdf") {
+            return "📕";
+        }
+
+        if (file.mime_type?.includes("word")) {
+            return "📘";
+        }
+
+        if (file.mime_type === "text/plain") {
+            return "📄";
+        }
+
+        if (file.mime_type === "text/csv") {
+            return "📊";
+        }
+
+        if (file.mime_type?.includes("zip")) {
+            return "🗜️";
+        }
+
+        return "📁";
+    };
+
     // COPY ROOM KEY
     const copyRoomKey = async () => {
         try {
             await navigator.clipboard.writeText(roomKey);
             setStatus("Room key copied!");
+            setError("");
         } catch {
             setError("Unable to copy room key");
         }
@@ -178,6 +375,7 @@ function App() {
         try {
             await navigator.clipboard.writeText(content);
             setStatus("Text copied successfully!");
+            setError("");
         } catch {
             setError("Unable to copy text");
         }
@@ -197,12 +395,15 @@ function App() {
 
     // DELETE ROOM
     const handleDeleteRoom = async () => {
-        if (!window.confirm("Permanently delete this room and its text?")) {
+        if (!window.confirm(
+            "Permanently delete this room, its text, and all uploaded files?"
+        )) {
             return;
         }
 
         try {
             setLoading(true);
+            setError("");
 
             await deleteRoom(roomKey);
 
@@ -210,8 +411,8 @@ function App() {
 
             setRoomKey("");
             setContent("");
+            setAttachments([]);
             setStatus("Room deleted successfully");
-            setError("");
 
             disconnectSocket();
 
@@ -228,6 +429,7 @@ function App() {
 
         setRoomKey("");
         setContent("");
+        setAttachments([]);
         setStatus("");
         setError("");
 
@@ -391,6 +593,113 @@ function App() {
                         </button>
 
                     </div>
+
+                    {/* FILE SHARING SECTION */}
+                    <section className="attachments-section">
+
+                        <div className="attachments-header">
+                            <div>
+                                <h2>Shared Files</h2>
+                                <p>
+                                    Upload and share documents and images
+                                    with everyone in this room.
+                                </p>
+                            </div>
+
+                            <button
+                                className="primary"
+                                onClick={() => fileInputRef.current?.click()}
+                                disabled={uploading || loading}
+                            >
+                                {uploading ? "Uploading..." : "+ Upload File"}
+                            </button>
+                        </div>
+
+                        <input
+                            ref={fileInputRef}
+                            type="file"
+                            accept={API_FILE_TYPES}
+                            onChange={handleFileUpload}
+                            style={{ display: "none" }}
+                        />
+
+                        <p className="file-limit">
+                            Maximum file size: 50 MB.
+                            Supported: PDF, Word, TXT, CSV, images and ZIP.
+                        </p>
+
+                        {loadingFiles ? (
+
+                            <p className="files-empty">
+                                Loading shared files...
+                            </p>
+
+                        ) : attachments.length === 0 ? (
+
+                            <div className="files-empty">
+                                <span>📂</span>
+                                <p>No files shared yet.</p>
+                                <small>Upload a document or image to get started.</small>
+                            </div>
+
+                        ) : (
+
+                            <div className="attachment-list">
+
+                                {attachments.map((attachment) => (
+
+                                    <div
+                                        className="attachment-item"
+                                        key={attachment.id}
+                                    >
+
+                                        <div className="attachment-info">
+
+                                            <span className="attachment-icon">
+                                                {getFileIcon(attachment)}
+                                            </span>
+
+                                            <div className="attachment-details">
+                                                <strong title={attachment.file_name}>
+                                                    {attachment.file_name}
+                                                </strong>
+
+                                                <small>
+                                                    {formatFileSize(Number(attachment.file_size))}
+                                                    {" · "}
+                                                    {formatDate(attachment.created_at)}
+                                                </small>
+                                            </div>
+
+                                        </div>
+
+                                        <div className="attachment-actions">
+
+                                            <button
+                                                className="secondary"
+                                                onClick={() => handleDownload(attachment)}
+                                            >
+                                                Download
+                                            </button>
+
+                                            <button
+                                                className="delete-button"
+                                                onClick={() => handleDeleteAttachment(attachment)}
+                                            >
+                                                Delete
+                                            </button>
+
+                                        </div>
+
+                                    </div>
+
+                                ))}
+
+                            </div>
+
+                        )}
+
+                    </section>
 
                     <div className="room-footer">
 
