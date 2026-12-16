@@ -1,0 +1,402 @@
+
+* {
+    margin: 0;
+    padding: 0;
+    box-sizing: border-box;
+}
+
+:root {
+    font-family: Inter, Arial, sans-serif;
+    color: #f2f5fc;
+    background: #080d18;
+    font-synthesis: none;
+    text-rendering: optimizeLegibility;
+}
+
+body {
+    min-width: 320px;
+    min-height: 100vh;
+    background:
+        radial-gradient(circle at 50% 0%, #14253e 0%, transparent 45%),
+        #080d18;
+}
+
+button,
+input,
+textarea {
+    font: inherit;
+}
+
+button {
+    cursor: pointer;
+    transition: all 0.2s ease;
+}
+
+button:disabled {
+    opacity: 0.6;
+    cursor: not-allowed;
+}
+
+.app {
+    min-height: 100vh;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    padding: 65px 20px 25px;
+}
+
+.header {
+    text-align: center;
+    margin-bottom: 42px;
+}
+
+.logo {
+    color: #f2f5fc;
+    text-decoration: none;
+    font-size: 42px;
+    font-weight: 800;
+    letter-spacing: -2px;
+}
+
+.logo span {
+    color: #36b8f5;
+}
+
+.header p {
+    margin-top: 9px;
+    color: #9aa9c0;
+    font-size: 14px;
+}
+
+.container,
+.editor-container {
+    width: 100%;
+    max-width: 650px;
+    padding: 28px;
+    background: rgba(17, 28, 48, 0.95);
+    border: 1px solid #263750;
+    border-radius: 16px;
+    box-shadow: 0 20px 60px rgba(0, 0, 0, 0.25);
+}
+
+.container {
+    max-width: 480px;
+}
+
+.tabs {
+    display: flex;
+    gap: 10px;
+    margin-bottom: 30px;
+}
+
+.tabs button {
+    flex: 1;
+    padding: 13px;
+    border: 1px solid #293c57;
+    border-radius: 8px;
+    background: #17253b;
+    color: #a5b2c8;
+    font-size: 14px;
+    font-weight: 600;
+}
+
+.tabs button:hover {
+    border-color: #36b8f5;
+}
+
+.tabs button.active {
+    background: #36b8f5;
+    border-color: #36b8f5;
+    color: #07111e;
+}
+
+section h2,
+.room-header h2 {
+    font-size: 23px;
+    margin-bottom: 10px;
+    letter-spacing: -0.5px;
+}
+
+section p,
+.room-header p {
+    color: #9aa9c0;
+    font-size: 14px;
+    line-height: 1.7;
+    margin-bottom: 24px;
+}
+
+.primary {
+    width: 100%;
+    padding: 15px;
+    background: #36b8f5;
+    color: #07111e;
+    border: none;
+    border-radius: 9px;
+    font-weight: 700;
+    font-size: 15px;
+}
+
+.primary:hover:not(:disabled) {
+    background: #67ccfa;
+    transform: translateY(-1px);
+}
+
+input {
+    width: 100%;
+    padding: 15px;
+    margin-bottom: 15px;
+    background: #080f1d;
+    border: 1px solid #344660;
+    border-radius: 9px;
+    color: white;
+    outline: none;
+}
+
+input:focus {
+    border-color: #36b8f5;
+}
+
+input::placeholder,
+textarea::placeholder {
+    color: #718096;
+}
+
+.room-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-start;
+    gap: 15px;
+    margin-bottom: 22px;
+}
+
+.room-header p {
+    margin-bottom: 0;
+}
+
+.live-indicator {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    padding: 7px 11px;
+    border-radius: 20px;
+    background: rgba(45, 190, 125, 0.12);
+    color: #55dba0;
+    font-size: 12px;
+    white-space: nowrap;
+}
+
+.live-indicator span {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: #55dba0;
+    box-shadow: 0 0 10px #55dba0;
+}
+
+.room-key-box {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 15px;
+    padding: 16px;
+    margin-bottom: 22px;
+    background: #080f1d;
+    border: 1px solid #293b55;
+    border-radius: 10px;
+}
+
+.room-key-box div {
+    min-width: 0;
+}
+
+.room-key-box small {
+    display: block;
+    margin-bottom: 8px;
+    color: #8494ad;
+    font-size: 10px;
+    letter-spacing: 1px;
+}
+
+.room-key-box strong {
+    display: block;
+    color: #54c7ff;
+    font-size: 13px;
+    overflow-wrap: anywhere;
+    font-family: monospace;
+}
+
+.room-key-box button,
+.secondary {
+    padding: 10px 14px;
+    background: #1d3049;
+    color: #dce9f9;
+    border: 1px solid #344b69;
+    border-radius: 7px;
+    font-size: 12px;
+    font-weight: 600;
+    white-space: nowrap;
+}
+
+.room-key-box button:hover,
+.secondary:hover {
+    background: #294361;
+    border-color: #36b8f5;
+}
+
+.editor-toolbar {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin-bottom: 10px;
+    color: #8494ad;
+    font-size: 12px;
+}
+
+.save-status {
+    color: #55dba0;
+}
+
+.editor {
+    display: block;
+    width: 100%;
+    min-height: 320px;
+    resize: vertical;
+    padding: 18px;
+    background: #080f1d;
+    border: 1px solid #293b55;
+    border-radius: 10px;
+    color: #f2f5fc;
+    outline: none;
+    font-family: Consolas, monospace;
+    font-size: 14px;
+    line-height: 1.8;
+}
+
+.editor:focus {
+    border-color: #36b8f5;
+}
+
+.editor-actions {
+    display: flex;
+    gap: 10px;
+    margin-top: 15px;
+}
+
+.editor-actions button {
+    flex: 1;
+}
+
+.room-footer {
+    display: flex;
+    justify-content: space-between;
+    gap: 12px;
+    margin-top: 25px;
+    padding-top: 20px;
+    border-top: 1px solid #293b55;
+}
+
+.leave-button,
+.delete-button {
+    padding: 11px 15px;
+    border-radius: 8px;
+    font-size: 12px;
+    font-weight: 600;
+}
+
+.leave-button {
+    background: transparent;
+    color: #a5b2c8;
+    border: 1px solid #344660;
+}
+
+.leave-button:hover {
+    background: #1d3049;
+}
+
+.delete-button {
+    background: rgba(239, 68, 68, 0.12);
+    color: #ff8585;
+    border: 1px solid rgba(239, 68, 68, 0.35);
+}
+
+.delete-button:hover {
+    background: rgba(239, 68, 68, 0.22);
+}
+
+.message,
+.error {
+    margin-top: 18px;
+    padding: 12px;
+    border-radius: 8px;
+    font-size: 13px;
+    line-height: 1.5;
+    overflow-wrap: anywhere;
+}
+
+.message {
+    background: rgba(54, 184, 245, 0.1);
+    color: #54c7ff;
+}
+
+.error {
+    background: rgba(239, 68, 68, 0.1);
+    color: #ff8585;
+}
+
+footer {
+    margin-top: auto;
+    padding-top: 55px;
+    color: #718096;
+    font-size: 12px;
+    text-align: center;
+}
+
+footer span {
+    margin-left: 7px;
+    color: #53647d;
+}
+
+@media (max-width: 600px) {
+    .app {
+        padding: 45px 14px 20px;
+    }
+
+    .header {
+        margin-bottom: 30px;
+    }
+
+    .logo {
+        font-size: 36px;
+    }
+
+    .container,
+    .editor-container {
+        padding: 20px;
+    }
+
+    .editor {
+        min-height: 260px;
+    }
+
+    .room-key-box {
+        align-items: flex-start;
+    }
+
+    .room-key-box strong {
+        font-size: 11px;
+    }
+
+    .room-footer {
+        flex-direction: column;
+    }
+
+    .leave-button,
+    .delete-button {
+        width: 100%;
+    }
+
+    footer span {
+        display: block;
+        margin: 7px 0 0;
+    }
+}

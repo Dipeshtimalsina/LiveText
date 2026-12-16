@@ -1,0 +1,310 @@
+
+import express from "express";
+import cors from "cors";
+import dotenv from "dotenv";
+import helmet from "helmet";
+import { createServer } from "http";
+import { Server } from "socket.io";
+import { randomBytes } from "crypto";
+import pool from "./db.js";
+
+dotenv.config();
+
+const app = express();
+const httpServer = createServer(app);
+
+const PORT = process.env.PORT || 5000;
+
+// MIDDLEWARE
+app.use(helmet());
+
+app.use(cors({
+    origin: [
+        "http://localhost:5173",
+        "http://localhost:5174",
+        "http://localhost:5175"
+    ],
+    methods: ["GET", "POST", "PUT", "DELETE"]
+}));
+
+app.use(express.json({ limit: "100kb" }));
+
+// SOCKET.IO
+const io = new Server(httpServer, {
+    cors: {
+        origin: [
+            "http://localhost:5173",
+            "http://localhost:5174",
+            "http://localhost:5175"
+        ],
+        methods: ["GET", "POST"]
+    }
+});
+
+// ROOT ROUTE
+app.get("/", (req, res) => {
+    res.json({
+        success: true,
+        message: "LiveText API is running"
+    });
+});
+
+// DATABASE TEST
+app.get("/api/db-test", async (req, res) => {
+    try {
+        const result = await pool.query("SELECT NOW()");
+
+        res.json({
+            success: true,
+            message: "Neon database connected successfully",
+            time: result.rows[0].now
+        });
+    } catch (error) {
+        console.error("Database test failed:", error);
+
+        res.status(500).json({
+            success: false,
+            message: "Database connection failed"
+        });
+    }
+});
+
+// CREATE ROOM
+app.post("/api/rooms", async (req, res) => {
+    try {
+        const roomKey = randomBytes(16).toString("hex");
+
+        await pool.query(
+            "INSERT INTO rooms (room_key) VALUES ($1)",
+            [roomKey]
+        );
+
+        res.status(201).json({
+            success: true,
+            roomKey
+        });
+    } catch (error) {
+        console.error("Room creation failed:", error);
+
+        res.status(500).json({
+            success: false,
+            message: "Could not create room"
+        });
+    }
+});
+
+// GET ROOM
+app.get("/api/rooms/:roomKey", async (req, res) => {
+    try {
+        const { roomKey } = req.params;
+
+        const result = await pool.query(
+            "SELECT room_key, content, created_at, updated_at FROM rooms WHERE room_key = $1",
+            [roomKey]
+        );
+
+        if (result.rows.length === 0) {
+            return res.status(404).json({
+                success: false,
+                message: "Room not found"
+            });
+        }
+
+        res.json({
+            success: true,
+            room: result.rows[0]
+        });
+    } catch (error) {
+        console.error("Room retrieval failed:", error);
+
+        res.status(500).json({
+            success: false,
+            message: "Could not retrieve room"
+        });
+    }
+});
+
+// UPDATE ROOM CONTENT
+app.put("/api/rooms/:roomKey", async (req, res) => {
+    try {
+        const { roomKey } = req.params;
+        const { content } = req.body;
+
+        if (typeof content !== "string") {
+            return res.status(400).json({
+                success: false,
+                message: "Content must be text"
+            });
+        }
+
+        if (content.length > 100000) {
+            return res.status(413).json({
+                success: false,
+                message: "Text exceeds the 100KB limit"
+            });
+        }
+
+        const result = await pool.query(
+            `UPDATE rooms
+             SET content = $1, updated_at = NOW()
+             WHERE room_key = $2
+             RETURNING room_key, content, updated_at`,
+            [content, roomKey]
+        );
+
+        if (result.rows.length === 0) {
+            return res.status(404).json({
+                success: false,
+                message: "Room not found"
+            });
+        }
+
+        res.json({
+            success: true,
+            room: result.rows[0]
+        });
+    } catch (error) {
+        console.error("Room update failed:", error);
+
+        res.status(500).json({
+            success: false,
+            message: "Could not update room"
+        });
+    }
+});
+
+// DELETE ROOM
+app.delete("/api/rooms/:roomKey", async (req, res) => {
+    try {
+        const { roomKey } = req.params;
+
+        const result = await pool.query(
+            "DELETE FROM rooms WHERE room_key = $1 RETURNING room_key",
+            [roomKey]
+        );
+
+        if (result.rows.length === 0) {
+            return res.status(404).json({
+                success: false,
+                message: "Room not found"
+            });
+        }
+
+        io.to(roomKey).emit("room-deleted");
+
+        res.json({
+            success: true,
+            message: "Room deleted successfully"
+        });
+    } catch (error) {
+        console.error("Room deletion failed:", error);
+
+        res.status(500).json({
+            success: false,
+            message: "Could not delete room"
+        });
+    }
+});
+
+// SOCKET.IO REAL-TIME CONNECTION
+io.on("connection", (socket) => {
+    console.log("User connected:", socket.id);
+
+    socket.on("join-room", async (roomKey, callback) => {
+        try {
+            if (
+                typeof roomKey !== "string" ||
+                !/^[a-f0-9]{32}$/.test(roomKey)
+            ) {
+                return callback?.({
+                    success: false,
+                    message: "Invalid room key"
+                });
+            }
+
+            const result = await pool.query(
+                "SELECT content FROM rooms WHERE room_key = $1",
+                [roomKey]
+            );
+
+            if (result.rows.length === 0) {
+                return callback?.({
+                    success: false,
+                    message: "Room not found"
+                });
+            }
+
+            socket.join(roomKey);
+
+            callback?.({
+                success: true,
+                content: result.rows[0].content
+            });
+        } catch (error) {
+            console.error("Join room failed:", error);
+
+            callback?.({
+                success: false,
+                message: "Could not join room"
+            });
+        }
+    });
+
+    socket.on("edit-text", async ({ roomKey, content }, callback) => {
+        try {
+            if (
+                typeof roomKey !== "string" ||
+                !/^[a-f0-9]{32}$/.test(roomKey) ||
+                typeof content !== "string" ||
+                content.length > 100000 ||
+                !socket.rooms.has(roomKey)
+            ) {
+                return callback?.({
+                    success: false,
+                    message: "Invalid room or content"
+                });
+            }
+
+            const result = await pool.query(
+                `UPDATE rooms
+                 SET content = $1, updated_at = NOW()
+                 WHERE room_key = $2
+                 RETURNING room_key`,
+                [content, roomKey]
+            );
+
+            if (result.rows.length === 0) {
+                return callback?.({
+                    success: false,
+                    message: "Room no longer exists"
+                });
+            }
+
+            socket.to(roomKey).emit("text-updated", content);
+
+            callback?.({ success: true });
+        } catch (error) {
+            console.error("Text synchronization failed:", error);
+
+            callback?.({
+                success: false,
+                message: "Could not synchronize text"
+            });
+        }
+    });
+
+    socket.on("disconnect", () => {
+        console.log("User disconnected:", socket.id);
+    });
+});
+
+// START SERVER
+httpServer.listen(PORT, () => {
+    console.log(`LiveText server running on port ${PORT}`);
+});
+
+// HANDLE SHUTDOWN
+process.on("SIGTERM", async () => {
+    await pool.end();
+    httpServer.close();
+});
