@@ -1,10 +1,12 @@
 
 import { useState, useEffect, useRef } from "react";
 import "./App.css";
+
 import {
     createRoom,
     deleteRoom
 } from "./services/api";
+
 import {
     socket,
     connectSocket,
@@ -24,6 +26,8 @@ function App() {
     const [error, setError] = useState("");
 
     const firstSave = useRef(true);
+    const pendingLocalSave = useRef(false);
+    const localTypingUntil = useRef(0);
 
     // CREATE ROOM
     const handleCreateRoom = async () => {
@@ -38,6 +42,9 @@ function App() {
             const joined = await joinRoom(result.roomKey);
 
             firstSave.current = true;
+            pendingLocalSave.current = false;
+            localTypingUntil.current = 0;
+
             setContent(joined.content || "");
             setRoomKey(result.roomKey);
             setStatus("Room created successfully");
@@ -62,11 +69,15 @@ function App() {
 
             connectSocket();
 
-            const result = await joinRoom(roomKeyInput.trim());
+            const key = roomKeyInput.trim();
+            const result = await joinRoom(key);
 
             firstSave.current = true;
+            pendingLocalSave.current = false;
+            localTypingUntil.current = 0;
+
             setContent(result.content || "");
-            setRoomKey(roomKeyInput.trim());
+            setRoomKey(key);
             setStatus("Joined room successfully");
 
         } catch (err) {
@@ -82,15 +93,24 @@ function App() {
         if (!roomKey) return;
 
         const handleTextUpdate = (newContent) => {
+            // Don't interrupt someone who is actively typing.
+            if (Date.now() < localTypingUntil.current) {
+                return;
+            }
+
+            pendingLocalSave.current = false;
             setContent(newContent);
             setSaveStatus("Synced");
         };
 
         const handleRoomDeleted = () => {
+            pendingLocalSave.current = false;
+
             setRoomKey("");
             setContent("");
             setStatus("");
             setError("This room has been deleted.");
+
             disconnectSocket();
         };
 
@@ -103,7 +123,7 @@ function App() {
         };
     }, [roomKey]);
 
-    // AUTOMATICALLY SAVE TEXT
+    // AUTOMATICALLY SAVE LOCAL EDITS
     useEffect(() => {
         if (!roomKey) return;
 
@@ -112,7 +132,13 @@ function App() {
             return;
         }
 
-        setSaveStatus("Saving...");
+        // Remote updates should not trigger another save.
+        if (!pendingLocalSave.current) {
+            return;
+        }
+
+        pendingLocalSave.current = false;
+        setSaveStatus("Syncing...");
 
         const timer = setTimeout(async () => {
             try {
@@ -120,12 +146,22 @@ function App() {
                 setSaveStatus("Saved");
             } catch (err) {
                 setSaveStatus("Save failed");
-                setError(err.message);
+                setError(err.message || "Could not synchronize text");
             }
         }, 400);
 
         return () => clearTimeout(timer);
+
     }, [content, roomKey]);
+
+    // HANDLE LOCAL TYPING
+    const handleEditorChange = (e) => {
+        localTypingUntil.current = Date.now() + 1200;
+        pendingLocalSave.current = true;
+
+        setContent(e.target.value);
+        setSaveStatus("Editing...");
+    };
 
     // COPY ROOM KEY
     const copyRoomKey = async () => {
@@ -150,7 +186,11 @@ function App() {
     // CLEAR TEXT
     const clearText = () => {
         if (window.confirm("Are you sure you want to clear all shared text?")) {
+            localTypingUntil.current = Date.now() + 1200;
+            pendingLocalSave.current = true;
+
             setContent("");
+            setSaveStatus("Editing...");
             setStatus("Text cleared");
         }
     };
@@ -166,10 +206,13 @@ function App() {
 
             await deleteRoom(roomKey);
 
+            pendingLocalSave.current = false;
+
             setRoomKey("");
             setContent("");
             setStatus("Room deleted successfully");
             setError("");
+
             disconnectSocket();
 
         } catch (err) {
@@ -181,10 +224,13 @@ function App() {
 
     // LEAVE ROOM
     const handleLeaveRoom = () => {
+        pendingLocalSave.current = false;
+
         setRoomKey("");
         setContent("");
         setStatus("");
         setError("");
+
         disconnectSocket();
     };
 
@@ -228,6 +274,7 @@ function App() {
                     </div>
 
                     {mode === "create" ? (
+
                         <section>
                             <h2>Create a new room</h2>
 
@@ -244,7 +291,9 @@ function App() {
                                 {loading ? "Creating..." : "Create Room"}
                             </button>
                         </section>
+
                     ) : (
+
                         <section>
                             <h2>Join an existing room</h2>
 
@@ -321,7 +370,7 @@ function App() {
                         className="editor"
                         placeholder="Start typing here... Your text will automatically sync with everyone in this room."
                         value={content}
-                        onChange={(e) => setContent(e.target.value)}
+                        onChange={handleEditorChange}
                         spellCheck="false"
                     />
 
