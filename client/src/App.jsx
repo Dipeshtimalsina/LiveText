@@ -441,7 +441,7 @@ function App() {
 
             <header className="header">
                 <a href="/" className="logo">
-                    LiveText<span>.</span>
+                    SyncText<span>.</span>
                 </a>
 
                 <p>Share text instantly across your devices.</p>
@@ -728,7 +728,7 @@ function App() {
             )}
 
             <footer>
-                <div>LiveText © 2026 <span>Simple. Fast. Synchronized.</span></div>
+                <div>SyncText © 2026 <span>Simple. Fast. Synchronized.</span></div>
                 <div className="developer-credit">
                     Developed by{" "}
                     <a href="https://timilsinadipesh.com.np/" target="_blank" rel="noopener noreferrer">
