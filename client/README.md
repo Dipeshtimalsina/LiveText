@@ -1,6 +1,8 @@
-# LiveText
+# SyncText
 
-LiveText is a real-time text-sharing application that allows multiple people to collaborate in a shared room.
+SyncText is a real-time text-sharing application that allows multiple people to collaborate in a shared room.
+
+Live app: https://synctext.vercel.app/
 
 ## Features
 
