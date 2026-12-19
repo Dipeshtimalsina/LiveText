@@ -400,3 +400,21 @@ footer span {
         margin: 7px 0 0;
     }
 }
+
+
+.developer-credit {
+    margin-top: 10px;
+    color: #718096;
+}
+
+.developer-credit a {
+    color: #54c7ff;
+    font-weight: 600;
+    text-decoration: none;
+    transition: color 0.2s ease;
+}
+
+.developer-credit a:hover {
+    color: #8bdcff;
+    text-decoration: underline;
+}
