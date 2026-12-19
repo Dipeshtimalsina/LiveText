@@ -1,0 +1,30 @@
+
+name: Supabase Daily Health Check
+
+on:
+  schedule:
+    - cron: "15 0,8,16 * * *"
+  workflow_dispatch:
+
+jobs:
+  health-check:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Check Supabase database
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
+        run: |
+          echo "Checking Supabase database..."
+
+          curl --silent --show-error --fail-with-body \
+            --request POST \
+            --url "${SUPABASE_URL}/rest/v1/rpc/livetext_health_check" \
+            --header "apikey: ${SUPABASE_ANON_KEY}" \
+            --header "Authorization: Bearer ${SUPABASE_ANON_KEY}" \
+            --header "Content-Type: application/json" \
+            --data '{}'
+
+          echo ""
+          echo "Supabase health check completed successfully."
