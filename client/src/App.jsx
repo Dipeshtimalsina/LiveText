@@ -728,8 +728,13 @@ function App() {
             )}
 
             <footer>
-                LiveText © 2026
-                <span> Simple. Fast. Synchronized.</span>
+                <div>LiveText © 2026 <span>Simple. Fast. Synchronized.</span></div>
+                <div className="developer-credit">
+                    Developed by{" "}
+                    <a href="https://timilsinadipesh.com.np/" target="_blank" rel="noopener noreferrer">
+                        Dipesh Timilsina
+                    </a>
+                </div>
             </footer>
 
         </div>
