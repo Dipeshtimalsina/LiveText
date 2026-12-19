@@ -47,6 +47,7 @@ const allowedOrigins = [
     "http://localhost:5174",
     "http://localhost:5175",
     "https://sharelivetext.vercel.app",
+    "https://synctext.vercel.app",
     "https://live-text-xi.vercel.app",
     process.env.CLIENT_URL?.replace(/\/$/, "")
 ].filter(Boolean);
@@ -127,7 +128,7 @@ function handleUpload(req, res, next) {
 app.get("/", (req, res) => {
     res.json({
         success: true,
-        message: "LiveText API is running"
+        message: "SyncText API is running"
     });
 });
 
