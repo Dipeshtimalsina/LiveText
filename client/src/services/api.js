@@ -1,5 +1,7 @@
 
-const API_URL = (import.meta.env.VITE_API_URL || "https://livetext-api.onrender.com").replace(/\/$/, "");
+const API_URL = import.meta.env.DEV
+    ? (import.meta.env.VITE_API_URL || "http://localhost:5000").replace(/\/$/, "")
+    : "https://livetext-api.onrender.com";
 
 async function request(endpoint, options = {}) {
     const response = await fetch(`${API_URL}${endpoint}`, {
